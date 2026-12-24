@@ -1,12 +1,23 @@
 import re, duckdb
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+from reportlab.lib.colors import HexColor, white
 from reportlab.platypus import SimpleDocTemplate, Paragraph as P, Table, PageBreak, Preformatted, Spacer
-S=getSampleStyleSheet(); B=S['BodyText']; B.fontSize=9; B.leading=11.5
+S=getSampleStyleSheet(); B=S['BodyText']; B.fontSize=9.5; B.leading=14; B.spaceBefore=0; B.spaceAfter=6
+NAVY=HexColor('#1f3a5f')
+S['Heading2'].textColor=NAVY; S['Heading2'].fontSize=13.5; S['Heading2'].spaceBefore=14; S['Heading2'].spaceAfter=8; S['Code'].fontSize=9; S['Code'].leading=12; S['Code'].leftIndent=0
+C=ParagraphStyle('cell',parent=B,fontSize=8.5,leading=11,spaceAfter=0)
+TH=ParagraphStyle('head',parent=C,textColor=white,fontName='Helvetica-Bold')
+Q=ParagraphStyle('sql',parent=S['Code'],fontSize=7.5,leading=10,leftIndent=0,backColor=HexColor('#f3f5f8'),borderPadding=6,spaceBefore=4,spaceAfter=12)
+W=A4[0]-96
 story=[]
 def H(t): story.append(P(t,S['Heading2']))
 def T(*x): story.extend(P(t,B) for t in x)
-def tab(rows,w): story.append(Table([[P(str(c),B) for c in r] for r in rows],colWidths=w,repeatRows=1,style=[('GRID',(0,0),(-1,-1),.4,'grey'),('VALIGN',(0,0),(-1,-1),'TOP'),('BACKGROUND',(0,0),(-1,0),'#dddddd')]))
+def tab(rows,w):
+    k=W/sum(w)
+    data=[[P(str(c),TH if i==0 else C) for c in r] for i,r in enumerate(rows)]
+    story.append(Table(data,colWidths=[x*k for x in w],repeatRows=1,style=[('LINEBELOW',(0,0),(-1,-1),.4,HexColor('#c9d1dc')),('VALIGN',(0,0),(-1,-1),'TOP'),('BACKGROUND',(0,0),(-1,0),NAVY),('ROWBACKGROUNDS',(0,1),(-1,-1),[white,HexColor('#f3f5f8')]),('TOPPADDING',(0,0),(-1,-1),5),('BOTTOMPADDING',(0,0),(-1,-1),5),('LEFTPADDING',(0,0),(-1,-1),6),('RIGHTPADDING',(0,0),(-1,-1),6)]))
+    story.append(Spacer(1,10))
 
 H('CFO memo: night delivery (00:00-04:00)')
 T('<b>Decision.</b> (1) End free night delivery now; charge Rs 25. (2) Keep nights in Bengaluru and Mumbai. (3) Stop the current night setup in Gurugram and Hyderabad; if Growth wants a retest, run 2 night stores per city for 4 weeks, with a stop rule of negative margin per order.')
@@ -33,6 +44,7 @@ tab([['Band','Orders','GMV','Discount','Net rev.','Rider','Store','Margin'],['00
 T('Margin by city:')
 tab([['City','00-04','06-12','12-17','17-22','22-24'],['Bengaluru',-1.8,97.7,99.5,97.0,88.9],['Mumbai',-9.4,97.6,98.4,97.7,90.4],['Gurugram',-50.7,98.1,99.3,98.0,90.3],['Hyderabad',-52.1,96.9,98.1,98.0,91.4]],[90]+[60]*5)
 
+story.append(PageBreak())
 H('M4 Experiment: free delivery vs control, since launch')
 T('<b>Randomisation.</b> 21,098 free vs 20,902 control (sample-ratio p = 0.34). City mix p = 0.49. Pre-launch orders p = 0.83, pre-launch GMV p = 0.53, tenure standardised difference -0.03 (p = 0.009: statistically detectable but negligible). Control paid Rs 25 at night, treatment Rs 0; day fee Rs 15 for both.',
   '<b>Method.</b> Intent to treat, per assigned user; normal-approximation 95% CIs; delta method, clustered by customer, for per-order ratios. p-values are not corrected for multiple tests.')
@@ -41,19 +53,25 @@ tab([['Metric','Free','Control','Difference (95% CI)','p'],['Conversion to night
 T('Fully loaded night margin per order: free -32.91, control -8.31.','<b>Novelty.</b> Weekly lift (%), weeks 1-8: 36.6, 27.2, 12.0, 14.4, 10.2, 12.5, 7.5, 0.0. A weighted trend on log lift is negative (p < 0.001).',
   '<b>Could it be wrong?</b> The 8-week average overstates the lasting effect. Week 8 alone cannot rule out a lift of up to about 8%. Both groups share stores and riders, so extra demand in one group could affect the other (not tested).')
 
+story.append(PageBreak())
 H('M3 The 12 questions')
+T('Tables used by these queries are built in sql/01_clean.sql.')
+from reportlab.platypus import KeepTogether
 con=duckdb.connect(); con.execute(open('sql/01_clean.sql').read())
 ans=['316,981','1 Bengaluru 32,123,771.74; 2 Mumbai 29,164,027.49; 3 Gurugram 17,017,372.66; 4 Hyderabad 16,815,852.52','16.89%','Night 475.08; day 575.30','Night 80.31%; day 66.58%','Night -21.52; day 97.17','Hyderabad (-52.14; Gurugram -50.65)','85.72% of 8,968 customers','Night 2.72%; day 1.81%','3,702','102,224','Free 0.7467; control 0.6501; lift 14.85%']
 blocks=re.split(r'(?m)^-- (?=Q\d)',open('sql/02_questions.sql').read())[1:]
 for a,bl in zip(ans,blocks):
-    q,sql=bl.split('\n',1); story.append(P(f'<b>{q}. {a}</b>',B)); story.append(Preformatted(sql.strip(),S['Code'],maxLineLength=85))
-T('Tables used by these queries are built in sql/01_clean.sql.')
+    q,sql=bl.split('\n',1); story.append(P(f'<b>{q}. {a}</b>',ParagraphStyle('ans',parent=B,fontSize=12,leading=16,spaceBefore=4))); story.append(Table([[Preformatted(sql.strip(),S['Code'],maxLineLength=82)]],colWidths=[W],style=[('BACKGROUND',(0,0),(-1,-1),HexColor('#f3f5f8')),('LEFTPADDING',(0,0),(-1,-1),8),('BOTTOMPADDING',(0,0),(-1,-1),6)])); story.append(Spacer(1,8)); story[-3:]=[KeepTogether(story[-3:])]
+
 H('Bonus')
 T('<b>Do night users order more by day?</b> No. Night customers: 3.45 day orders before launch, 3.44 after. Others: 3.40 and 3.44. This is descriptive (users chose to order at night). The randomised test also shows no significant day effect.',
-  '<b>Ask the data.</b> A second dashboard page turns a question into one read-only SQL query and shows both the result and the query.',
+  '<b>Ask the data.</b> A second dashboard page matches keywords in a typed question to a SQL query and shows the result and query. It uses no AI model and handles a limited set of questions.',
   '<b>4-week night forecast.</b> Weekday pattern x last-4-week level: about 3,570 orders a week. Error on a 2-week holdout: 3.2% mean absolute. It assumes current pricing and stores, and no holiday effects. Daily values: analysis/night_forecast.csv.')
 H('M7 AI judgment')
 T('<b>Where AI helped.</b> Claude (AI) profiled the data, wrote the SQL, statistics, dashboard and this draft.',
   '<b>How it was checked.</b> A second pandas implementation reproduced the delivered-order count and night margin; all duplicate pairs matched after standardising; all refunds matched a delivered order. Both implementations are AI-written, so shared assumptions are not tested by this.',
   '<b>Where it was wrong.</b> The first DuckDB build typed money columns as DECIMAL, and the analysis script crashed on mixing them with floats; they were cast to DOUBLE. Separately, its first profiling counted 1,133 exact duplicate rows, which would have missed 2,569 duplicates if used as the fix. The first dashboard hour-band chart was also wrong: the plotting library read labels such as 06-12 as dates. A screenshot showed it, and the axis was set to categories.')
-SimpleDocTemplate('report.pdf',pagesize=A4,leftMargin=40,rightMargin=40,topMargin=36,bottomMargin=36).build(story)
+def foot(c,d):
+    c.setFont('Helvetica',8); c.setFillColor(HexColor('#777777'))
+    c.drawString(48,26,'Zippto Night Owl'); c.drawRightString(A4[0]-48,26,'Page %d' % d.page)
+SimpleDocTemplate('report.pdf',pagesize=A4,leftMargin=48,rightMargin=48,topMargin=44,bottomMargin=44).build(story,onFirstPage=foot,onLaterPages=foot)
