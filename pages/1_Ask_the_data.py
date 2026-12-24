@@ -1,42 +1,48 @@
-import duckdb, anthropic, streamlit as st
+import re, duckdb, streamlit as st
 
-MODEL = 'claude-haiku-5-5'
-SCHEMA = """DuckDB table orders: one row per cleaned, delivered order. Columns: order_id, customer_id, store_id, city
-(Bengaluru, Mumbai, Gurugram, Hyderabad), order_date, hr (IST), is_night (hr<4), since_launch (from 2026-09-28),
-week (1-16, launch is week 9), gmv, discount, delivery_fee, promised_minutes, delivered_minutes, on_time, refund,
-grp (free_delivery, control), net_revenue, rider_cost, packaging, store_cost, cm (contribution margin in rupees).
-Net GMV = gmv - refund. Unless the user says otherwise, use since_launch."""
+METRICS = {'margin': ('round(avg(cm),2)', 'margin_per_order'), 'refund': ('round(100*sum(refund)/sum(gmv),2)', 'refund_rate_pct'),
+    'on time': ('round(100*avg(on_time::INT),2)', 'on_time_pct'), 'aov': ('round(avg(gmv),2)', 'aov'),
+    'average order value': ('round(avg(gmv),2)', 'aov'), 'net gmv': ('round(sum(gmv-refund),2)', 'net_gmv'),
+    'gmv': ('round(sum(gmv),2)', 'gmv'), 'orders': ('count(*)', 'orders')}
+GROUPS = {'city': 'city', 'week': 'week', 'store': 'store_id', 'group': 'grp', 'hour': 'hr'}
+CITIES = ['bengaluru', 'mumbai', 'gurugram', 'hyderabad']
+FILLER = set('what is the how many much of by per in for since launch show me and vs each rate value average '
+             'contribution order orders night day experiment percentage'.split())
 
-st.title('Ask the data')
-st.caption('Answers come from AI-written SQL. Check the query before relying on a number.')
+def to_sql(question):
+    q = ' '.join(re.findall(r'[a-z]+', question.lower().replace('-', ' ')))
+    metric = next((k for k in METRICS if re.search(rf'\b{k}\b', q)), None)
+    rest = re.sub(rf'\b{metric}\b', '', q).split() if metric else []
+    if not metric or any(w not in FILLER and w not in GROUPS and w not in CITIES for w in rest):
+        return None
+    where = ['since_launch']
+    night, day = re.search(r'\bnight\b', q), re.search(r'\bday\b', q)
+    if night and not day: where.append('is_night')
+    if day and not night: where.append('NOT is_night')
+    cities = [c.title() for c in CITIES if c in q.split()]
+    if cities: where.append('city IN (' + ', '.join(f"'{c}'" for c in cities) + ')')
+    cols = [GROUPS[w] for w in GROUPS if re.search(rf'\b{w}\b', q)]
+    if night and day: cols.append('is_night')
+    if len(cities) > 1 and 'city' not in cols: cols.append('city')
+    expr, name = METRICS[metric]
+    keys = ', '.join(cols)
+    sql = f"SELECT {keys + ', ' if cols else ''}{expr} AS {name}\nFROM orders WHERE {' AND '.join(where)}"
+    return sql + (f'\nGROUP BY {keys} ORDER BY {name}' if cols else '')
 
 @st.cache_resource
 def db():
     con = duckdb.connect()
     con.execute("CREATE TABLE orders AS SELECT * FROM 'data/orders_clean.parquet'")
-    con.execute("SET enable_external_access=false")
-    con.execute("SET lock_configuration=true")
     return con
 
-question = st.text_input('Question', placeholder='Night margin per order by city since launch?', max_chars=300)
-if st.button('Ask') and question:
-    st.session_state.asked = st.session_state.get('asked', 0) + 1
-    if st.session_state.asked > 10:
-        st.warning('Limit of 10 questions per session reached.'); st.stop()
-    sql = ''
-    try:
-        reply = anthropic.Anthropic(api_key=st.secrets['ANTHROPIC_API_KEY']).messages.create(
-            model=MODEL, max_tokens=2000,
-            system=SCHEMA + '\nReply with one DuckDB SELECT statement only, no markdown.',
-            messages=[{'role': 'user', 'content': question}])
-        sql = ''.join(b.text for b in reply.content if b.type == 'text').strip()
-        sql = sql.removeprefix('```sql').strip('`').strip()
-        cur = db().cursor()
-        parts = cur.extract_statements(sql)
-        if len(parts) != 1 or parts[0].type != duckdb.StatementType.SELECT:
-            raise ValueError('Only a single SELECT is allowed.')
-        st.dataframe(cur.execute(sql).df().head(500), hide_index=True)
-    except Exception as e:
-        st.error(f'Could not answer: {type(e).__name__}. Check the API key or rephrase.')
+st.title('Ask the data')
+st.caption('Free keyword-based question box (no AI model). All answers cover the period since launch. '
+           'Metrics: orders, GMV, net GMV, AOV, margin, on-time, refund rate. Break down by city, week, store, group or hour.')
+question = st.text_input('Question', placeholder='Night margin per order by city', max_chars=200)
+if question:
+    sql = to_sql(question)
     if sql:
+        st.dataframe(db().cursor().execute(sql).df(), hide_index=True)
         st.code(sql, language='sql')
+    else:
+        st.info('I could not understand that. Try: "night margin per order by city" or "how many night orders".')
