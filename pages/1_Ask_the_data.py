@@ -27,7 +27,8 @@ def to_sql(question):
     expr, name = METRICS[metric]
     keys = ', '.join(cols)
     sql = f"SELECT {keys + ', ' if cols else ''}{expr} AS {name}\nFROM orders WHERE {' AND '.join(where)}"
-    return sql + (f'\nGROUP BY {keys} ORDER BY {name}' if cols else '')
+    order = keys if {'week', 'hr'} & set(cols) else name + ('' if metric == 'margin' else ' DESC')
+    return sql + (f'\nGROUP BY {keys} ORDER BY {order}' if cols else '')
 
 @st.cache_resource
 def db():
