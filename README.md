@@ -60,4 +60,4 @@ streamlit run app.py
 | `app.py`, `pages/` | Dashboard |
 | `data/` | Cleaned data used by the dashboard |
 
-*Built with AI assistance (Claude). See the AI judgment section of the report.*
+
