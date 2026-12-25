@@ -14,7 +14,7 @@ for col, label in [('city','City'),('band','Hour band'),('week','Week'),('grp','
     pick = st.sidebar.multiselect(label, sorted(o[col].unique()), placeholder='All')
     if pick: d = d[d[col].isin(pick)]
 if st.sidebar.checkbox('Since launch only', True): d = d[d.since_launch]
-if d.empty: st.warning('No orders match these filters.'); st.stop()
+if d.empty: st.warning('No orders match these filters. Weeks 1-8 are before launch: untick "Since launch only" to see them.'); st.stop()
 
 def summary(x, by):
     g = x.groupby(by).agg(orders=('gmv','size'), gmv=('gmv','sum'), aov=('gmv','mean'), margin_per_order=('cm','mean'), on_time=('on_time','mean'))
